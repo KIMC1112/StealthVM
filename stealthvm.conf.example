@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════
+#  StealthVM 설정 파일
+#  이 파일을 stealthvm.conf 로 복사한 뒤 환경에 맞게 수정
+#  cp stealthvm.conf.example stealthvm.conf
+# ═══════════════════════════════════════════════════════════════
+
+# ── VM 기본 설정 ────────────────────────────────────────────
+VM_NAME="DESKTOP-$(head -c4 /dev/urandom | xxd -p | tr '[:lower:]' '[:upper:]')"
+VM_RAM="16"          # GiB
+VM_VCPUS="8"         # vCPU 수
+VM_SOCKETS="1"
+VM_CORES="4"
+VM_THREADS="2"
+
+# ── SMBIOS 위조 — 타겟 하드웨어에 맞게 수정 ────────────────
+# 물리 머신의 dmidecode 출력을 복사하는 것이 가장 정확
+# sudo dmidecode -t 0,1,2,3,4,17
+SMBIOS_BIOS_VENDOR="American Megatrends Inc."
+SMBIOS_BIOS_VERSION="3401"
+SMBIOS_BIOS_DATE="12/06/2023"
+SMBIOS_SYS_MANUFACTURER="ASUSTeK COMPUTER INC."
+SMBIOS_SYS_PRODUCT="ROG STRIX B550-F GAMING"
+SMBIOS_SYS_VERSION="Rev 1.xx"
+SMBIOS_SYS_SERIAL="$(head -c8 /dev/urandom | xxd -p | tr '[:lower:]' '[:upper:]')"
+SMBIOS_SYS_UUID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen)"
+SMBIOS_SYS_FAMILY="To be filled by O.E.M."
+SMBIOS_BOARD_MANUFACTURER="ASUSTeK COMPUTER INC."
+SMBIOS_BOARD_PRODUCT="ROG STRIX B550-F GAMING"
+SMBIOS_BOARD_VERSION="Rev 1.xx"
+SMBIOS_BOARD_SERIAL="$(head -c8 /dev/urandom | xxd -p | tr '[:lower:]' '[:upper:]')"
+SMBIOS_CHASSIS_MANUFACTURER="Default string"
+SMBIOS_CHASSIS_VERSION="Default string"
+SMBIOS_CHASSIS_SERIAL="Default string"
+SMBIOS_CPU_MANUFACTURER="Advanced Micro Devices, Inc."
+SMBIOS_CPU_VERSION="AMD Ryzen 9 5900X 12-Core Processor"
+SMBIOS_RAM_MANUFACTURER="G.Skill"
+SMBIOS_RAM_SPEED="3600"
+SMBIOS_RAM_PART="F4-3600C16-16GTZNC"
+SMBIOS_RAM_SERIAL="00000000"
+
+# ── GPU Passthrough ─────────────────────────────────────────
+# lspci -nn | grep -i vga 로 확인
+GPU_PCI="01:00.0"           # GPU 본체
+GPU_AUDIO_PCI="01:00.1"     # GPU HDMI Audio
+GPU_VBIOS=""                # GPU vBIOS ROM 경로 (선택, 없으면 비움)
+# NVIDIA 벤더:디바이스 ID (vfio-pci ids 에 사용)
+GPU_VENDOR_ID="10de"
+GPU_DEVICE_ID="2484"        # RTX 3070 예시
+GPU_AUDIO_DEVICE_ID="228b"
+
+# ── NVMe Passthrough ───────────────────────────────────────
+# 게스트 전용 NVMe 컨트롤러 BDF
+# lspci -nn | grep -i nvme
+NVME_PCI="03:00.0"          # 비우면 NVMe passthrough 건너뜀
+
+# ── NIC Passthrough ────────────────────────────────────────
+# 별도 PCIe NIC 의 BDF
+# lspci -nn | grep -i ethernet
+NIC_PCI=""                   # 비우면 virtio-net + MAC 위조 사용
+NIC_MAC_OUI="00:1B:21"      # Intel OUI (실제 NIC 제조사에 맞출 것)
+
+# ── USB Controller Passthrough ─────────────────────────────
+# 별도 PCIe USB 컨트롤러 BDF
+# lspci -nn | grep -i usb
+USB_PCI=""                   # 비우면 개별 USB 디바이스 passthrough
+
+# 개별 USB 디바이스 (USB_PCI 비어있을 때 사용)
+# lsusb 로 확인
+USB_DEVICES=(
+    # "vendorid=0x046d,productid=0xc08b"  # Logitech 마우스 예시
+    # "vendorid=0x046d,productid=0xc339"  # Logitech 키보드 예시
+)
+
+# ── CPU 핀닝 ────────────────────────────────────────────────
+# 게스트 vCPU 에 할당할 호스트 물리 코어 범위
+# lscpu -e 로 코어 토폴로지 확인 후 설정
+# 호스트용 코어 (0-3) 와 게스트용 코어 (4-11) 분리 권장
+GUEST_CPUS="4-11"            # 게스트 vCPU 고정 대상
+HOST_CPUS="0-3"              # 호스트 전용 (emulator/IO 스레드)
+ISOLATE_CPUS="true"          # isolcpus 커널 파라미터 적용
+
+# ── Hugepages ───────────────────────────────────────────────
+HUGEPAGE_SIZE="1G"           # 1G 또는 2M
+HUGEPAGE_COUNT="16"          # VM_RAM 이상 할당 (1G × 16 = 16GiB)
+
+# ── TPM ─────────────────────────────────────────────────────
+TPM_TYPE="swtpm"             # "swtpm" 또는 "passthrough"
+TPM_DIR="/var/lib/swtpm/${VM_NAME}"
+# swtpm 제조사 위조 — 실제 TPM 칩에 맞출 것
+TPM_MANUFACTURER="IFX"       # IFX=Infineon, STM=STMicro, INTC=Intel, AMD=AMD
+TPM_MANUFACTURER_FULL="Infineon"
+TPM_MODEL="SLB9670"
+TPM_FIRMWARE_VERSION="7.85"
+
+# ── OVMF ────────────────────────────────────────────────────
+OVMF_BUILD_CUSTOM="true"    # ACPI OEM ID 패치 OVMF 직접 빌드
+OVMF_CODE="/opt/stealthvm/ovmf/OVMF_CODE.fd"
+OVMF_VARS="/var/lib/libvirt/qemu/nvram/${VM_NAME}_VARS.fd"
+# ACPI OEM ID 위조 대상
+ACPI_OEM_ID="ALASKA"         # AMI: "ALASKA", Insyde: "INSYDE", Phoenix: "PHOENX"
+ACPI_OEM_TABLE_ID="A M I "   # AMI: "A M I ", 보드 제조사에 따라 다름
+ACPI_CREATOR_ID="AMI "       # AMI: "AMI ", 대부분 "AMI " 또는 "MSFT"
+
+# ── Hyper-V Enlightenment ──────────────────────────────────
+# 거의 모든 경우 전부 활성화
+HV_RELAXED="on"
+HV_VAPIC="on"
+HV_SPINLOCKS="on"
+HV_SPINLOCK_RETRIES="8191"
+HV_VPINDEX="on"
+HV_RUNTIME="on"
+HV_SYNIC="on"
+HV_STIMER="on"
+HV_STIMER_DIRECT="on"
+HV_RESET="on"
+HV_FREQUENCIES="on"
+HV_REENLIGHTENMENT="on"
+HV_TLBFLUSH="on"
+HV_IPI="on"
+HV_VENDOR_ID="AuthenticAMD"  # 12바이트 이내
+
+# ── 네트워크 (passthrough 미사용 시) ───────────────────────
+NET_MODEL="e1000e"           # e1000e 또는 rtl8139 (virtio 사용 금지)
+
+# ── Looking Glass (선택) ───────────────────────────────────
+LOOKING_GLASS="false"
+LG_SHMEM_SIZE="128M"        # 해상도에 따라: 1080p=32M, 1440p=64M, 4K=128M
+
+# ── KVM 소스 패치 ──────────────────────────────────────────
+KVM_PATCH="false"            # KVM 소스 패치 + 커널 모듈 재빌드
+# true 시 MSR 완전 차단, CPUID leaf 세밀 제어 등 추가 은닉
+# 커널 업데이트 시 재빌드 필요하므로 유지보수 부담 있음

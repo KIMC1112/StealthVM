@@ -1,0 +1,9 @@
+stealthvm.conf
+*.log
+*.swp
+*.swo
+*~
+.DS_Store
+build/
+__pycache__/
+*.pyc

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# ═══════════════════════════════════════════════════════════════
+#  StealthVM libvirt QEMU 훅
+#  /etc/libvirt/hooks/qemu 에 복사하여 사용
+#
+#  VM 시작 시: CPU 격리 강화, hugepages 할당, swtpm 시작
+#  VM 종료 시: CPU 격리 해제, 리소스 반환
+# ═══════════════════════════════════════════════════════════════
+
+GUEST_NAME="$1"
+ACTION="$2"
+SUB_ACTION="$3"
+
+# StealthVM 설정 로드
+CONF="/opt/stealthvm/stealthvm.conf"
+if [[ -f "$CONF" ]]; then
+    source "$CONF"
+else
+    exit 0
+fi
+
+# 대상 VM 이 아니면 무시
+[[ "$GUEST_NAME" == "$VM_NAME" ]] || exit 0
+
+LOG="/var/log/stealthvm-hook.log"
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $GUEST_NAME/$ACTION: $*" >> "$LOG"; }
+
+case "$ACTION/$SUB_ACTION" in
+
+    prepare/begin)
+        log "VM 시작 준비"
+
+        # swtpm 시작
+        if [[ "${TPM_TYPE:-swtpm}" == "swtpm" && -x /opt/stealthvm/start-swtpm.sh ]]; then
+            /opt/stealthvm/start-swtpm.sh
+            log "swtpm 시작"
+        fi
+
+        # CPU 거버너 → performance
+        if command -v cpupower &>/dev/null; then
+            cpupower frequency-set -g performance 2>/dev/null
+            log "CPU 거버너 → performance"
+        fi
+        ;;
+
+    started/begin)
+        log "VM 시작됨"
+
+        # IRQ 어피니티 조정 — 호스트 코어로 집중
+        if [[ -n "${HOST_CPUS:-}" ]]; then
+            local start end mask
+            start="${HOST_CPUS%%-*}"
+            end="${HOST_CPUS##*-}"
+            mask=0
+            for ((i=start; i<=end; i++)); do
+                mask=$((mask | (1 << i)))
+            done
+            mask=$(printf '%x' "$mask")
+
+            for irq_dir in /proc/irq/*/; do
+                echo "$mask" > "${irq_dir}smp_affinity" 2>/dev/null || true
+            done
+            log "IRQ 어피니티 → 호스트 코어 (0x${mask})"
+        fi
+
+        # QEMU 프로세스를 stealthvm cgroup 슬라이스에 배치
+        if systemctl is-active stealthvm.slice &>/dev/null; then
+            local qemu_pid
+            qemu_pid=$(pgrep -f "qemu.*${GUEST_NAME}" | head -1)
+            if [[ -n "$qemu_pid" ]]; then
+                systemd-run --slice=stealthvm.slice --scope --pid="$qemu_pid" true 2>/dev/null || true
+                log "QEMU PID $qemu_pid → stealthvm.slice"
+            fi
+        fi
+        ;;
+
+    stopped/end)
+        log "VM 종료됨"
+
+        # swtpm 정리
+        pkill -f "swtpm.*${VM_NAME}" 2>/dev/null || true
+
+        # CPU 거버너 복원 → powersave/schedutil
+        if command -v cpupower &>/dev/null; then
+            cpupower frequency-set -g schedutil 2>/dev/null || \
+            cpupower frequency-set -g powersave 2>/dev/null || true
+            log "CPU 거버너 복원"
+        fi
+        ;;
+esac
+
+exit 0
