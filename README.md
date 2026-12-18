@@ -1,3 +1,5 @@
+[한국어](README.md) | [简体中文](README.zh-CN.md)
+
 # StealthVM
 
 **Anti-Detect VM Builder** — 안티치트(VGK/EAC) 비탐지 KVM/QEMU 가상 머신 자동 구축 도구
